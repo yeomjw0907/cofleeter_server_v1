@@ -1,0 +1,64 @@
+services:
+  logic:
+    image: node:22.21.1-alpine3.22
+    container_name: logic
+    ports:
+      - "13001:3001"
+    command: corepack pnpm -F logic dev
+    working_dir: /ROOT
+    volumes:
+      - ./:/ROOT
+    environment:
+      PORT: "3001"
+
+  admin:
+    image: node:22.21.1-alpine3.22
+    container_name: admin
+    ports:
+      - "13002:3002"
+    command: corepack pnpm -F admin dev
+    working_dir: /ROOT
+    volumes:
+      - ./:/ROOT
+    environment:
+      PORT: "3002"
+
+  admin_web:
+    image: node:22.21.1-alpine3.22
+    container_name: admin_web
+    ports:
+      - "13003:3003"
+    command: corepack pnpm -F admin_web dev
+    working_dir: /ROOT
+    volumes:
+      - ./:/ROOT
+    environment:
+      PORT: "3003"
+
+  mysql:
+    image: mysql:8.0.44
+    container_name: mysql
+    ports:
+      - "13306:3306"
+    volumes:
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./sql/init_data.sql:/docker-entrypoint-initdb.d/02_init_data.sql:ro
+    environment:
+      - MYSQL_ROOT_PASSWORD=password
+    command: mysqld --innodb_print_all_deadlocks=ON
+
+  redis:
+    image: redis:7.2.12-alpine3.21
+    container_name: redis
+    command: redis-server --save "" --appendonly "no"
+    ports:
+      - "16379:6379"
+
+  nginx:
+    image: nginx:1.28.0-alpine3.21-slim
+    container_name: nginx
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf
+      - ./bucket:/ROOT/bucket

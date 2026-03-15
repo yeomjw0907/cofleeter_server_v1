@@ -1,0 +1,24 @@
+{
+  "name": "hd-server",
+  "type": "module",
+  "packageManager": "pnpm@10.18.3",
+  "pnpm": {
+    "supportedArchitectures": {
+      "os": [
+        "linux",
+        "darwin"
+      ],
+      "cpu": [
+        "arm64",
+        "x64"
+      ]
+    }
+  },
+  "dependencies": {
+    "@nestjs/cli": "^11.0.14"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.3.9",
+    "tsc-watch": "^7.2.0"
+  }
+}

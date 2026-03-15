@@ -1,0 +1,92 @@
+name: 'docker-build'
+description: dockerize
+
+inputs:
+  server_name:
+    description: server name
+    required: true
+  image_tag:
+    description: image tag
+    required: true
+  context:
+    description: build context
+    required: true
+  dockerfile:
+    description: dockerfile path
+    required: true
+  region:
+    description: region
+    required: true
+  role:
+    description: role
+    required: true
+outputs:
+  FULL_IMAGE:
+    description: full image name and tag
+    value: ${{ steps.exist.outputs.FULL_IMAGE }}
+
+runs:
+  using: 'composite'
+  steps:
+  - name: Configure AWS credentials
+    uses: aws-actions/configure-aws-credentials@v4
+    with:
+      role-to-assume: ${{ inputs.role }}
+      aws-region: ${{ inputs.region }}
+
+  - name: Login to Amazon ECR
+    id: login-ecr
+    uses: aws-actions/amazon-ecr-login@v2
+    with:
+      mask-password: 'true'
+
+  - name: Prepare
+    shell: bash
+    id: prep
+    run: |
+      IMAGE=${{ steps.login-ecr.outputs.registry }}/${{ inputs.server_name }}
+      echo "image=${IMAGE}" >> $GITHUB_OUTPUT
+
+  - name: Check image exists
+    shell: bash
+    id: exist
+    run: |-
+      set +e
+      docker manifest inspect ${{ steps.prep.outputs.image }}:${{ inputs.image_tag }}
+      echo "check=$?" >> $GITHUB_OUTPUT
+      echo "FULL_IMAGE=${{ steps.prep.outputs.image }}:${{ inputs.image_tag }}" >> $GITHUB_OUTPUT
+      set -e
+
+  - name: Set up Docker Buildx
+    if: steps.exist.outputs.check != 0
+    id: buildx
+    uses: docker/setup-buildx-action@v3
+
+  - name: Cache Docker Image Layer
+    if: steps.exist.outputs.check != 0
+    uses: actions/cache@v4
+    with:
+      path: /tmp/.buildx-cache-${{ inputs.server_name }}
+      key: image-cache-${{ inputs.server_name }}-${{ inputs.image_tag }}
+      restore-keys: image-cache-${{ inputs.server_name }}-
+
+  - name: Build Docker Image and Push
+    if: steps.exist.outputs.check != 0
+    uses: docker/build-push-action@v6
+    with:
+      builder: ${{ steps.buildx.outputs.name }}
+      context: ${{ inputs.context }}
+      file: ${{ inputs.dockerfile }}
+      build-args: |
+        BUILD_CONTEXT=${{ inputs.server_name }}
+      push: true
+      tags: ${{ steps.exist.outputs.FULL_IMAGE }}
+      cache-from: type=local,src=/tmp/.buildx-cache-${{ inputs.server_name }}
+      cache-to: type=local,dest=/tmp/.buildx-cache-${{ inputs.server_name }}-new
+
+  - name: Move Cache
+    if: steps.exist.outputs.check != 0
+    shell: bash
+    run: |-
+      rm -rf /tmp/.buildx-cache-${{ inputs.server_name }}
+      mv /tmp/.buildx-cache-${{ inputs.server_name }}-new /tmp/.buildx-cache-${{ inputs.server_name }}

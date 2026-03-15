@@ -1,0 +1,71 @@
+name: Deploy Server
+run-name: "${{ inputs.server_name }} ${{ inputs.env }} - ${{ github.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_name:
+        type: choice
+        description: server name
+        required: true
+        default: "logic"
+        options:
+          - logic
+          - admin
+
+env:
+  NODE_VERSION: 22
+
+jobs:
+  deploy-server:
+    name: Deploy Server
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Prepare
+      id: prep
+      run: |
+        TAG=$(echo ${{ github.sha }} | head -c7)
+        echo "tag=${TAG}" >> $GITHUB_OUTPUT
+
+    - name: Pnpm setup
+      uses: pnpm/action-setup@v4
+
+    - name: Sync node version and setup cache
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'pnpm'
+
+    - name: Build
+      run: |
+        pnpm -F ${{ inputs.server_name }}... install --frozen-lockfile
+        pnpm -F ${{ inputs.server_name }}... check
+        pnpm -F ${{ inputs.server_name }}... build
+        pnpm -F ${{ inputs.server_name }} deploy --prod out --legacy
+
+    - name: Docker Build
+      id: build
+      uses: ./.github/actions/docker-build
+      with:
+        server_name: ${{ inputs.server_name }}
+        image_tag: ${{ steps.prep.outputs.tag }}
+        context: .
+        dockerfile: Dockerfile
+        region: ${{ secrets.AWS_REGION }}
+        role: ${{ secrets.AWS_ROLE }}
+
+    - name: Deploy
+      run: |
+        TASK_DEFINITION=$(aws ecs describe-task-definition --task-definition "${{ inputs.server_name }}" --region "${{ secrets.AWS_REGION }}")
+        NEW_TASK_DEFINITION=$(echo $TASK_DEFINITION | jq --arg IMAGE "${{ steps.build.outputs.FULL_IMAGE }}" '.taskDefinition | .containerDefinitions[0].image = $IMAGE | del(.taskDefinitionArn) | del(.revision) | del(.status) | del(.requiresAttributes) | del(.compatibilities) |  del(.registeredAt)  | del(.registeredBy)')
+        NEW_TASK_INFO=$(aws ecs register-task-definition --region "${{ secrets.AWS_REGION }}" --cli-input-json "$NEW_TASK_DEFINITION")
+        NEW_REVISION=$(echo $NEW_TASK_INFO | jq '.taskDefinition.revision')
+        aws ecs update-service --cluster ${{ secrets.ECS_CLUSTER }} --service ${{ inputs.server_name }} --task-definition ${{ inputs.server_name }}:${NEW_REVISION}
